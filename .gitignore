@@ -1,0 +1,32 @@
+# Секреты и локальные данные
+.env
+starter/.env
+*.key
+*.pem
+
+# Данные контейнеров (если когда-нибудь примонтируете как папки)
+data/
+volumes/
+
+# Модели и кэши — не в git
+models/
+*.gguf
+*.safetensors
+.cache/
+ollama/
+
+# ОС и редакторы
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Python / Node
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+
+# Логи
+*.log
