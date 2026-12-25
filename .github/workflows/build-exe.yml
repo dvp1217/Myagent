@@ -19,6 +19,9 @@ permissions:
 jobs:
   exe:
     runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     defaults:
       run:
         working-directory: .

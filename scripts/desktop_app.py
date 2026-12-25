@@ -26,6 +26,13 @@ APP_TITLE = "Почтовый агент"
 
 def check(require_gui: bool = False) -> int:
     """Самопроверка для CI: конфиг, хранилище, разбор писем, наличие tkinter."""
+    # На Windows консоль по умолчанию не UTF-8: без этого кириллица в print
+    # роняет процесс с UnicodeEncodeError.
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
     ok = True
     print("== самопроверка почтового агента ==")
     try:
@@ -66,6 +73,10 @@ def check(require_gui: bool = False) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:  # noqa: BLE001
+        pass
     parser = argparse.ArgumentParser(description="Настольное приложение почтового агента")
     parser.add_argument("--check", action="store_true", help="самопроверка без окна")
     parser.add_argument("--require-gui", action="store_true", help="считать отсутствие tkinter ошибкой")
