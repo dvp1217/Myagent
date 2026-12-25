@@ -106,7 +106,19 @@ powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1
 powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1 -Email ivanov@company.ru
 ```
 
-### Самый простой способ: без файлов и без Python
+#### Если консоль зависла на `>>` — это не ошибка
+
+Значит при вставке потерялась закрывающая скобка. Нажмите **Ctrl+C** (отменит незакрытый блок)
+и пользуйтесь однострочной версией ниже — её вставка не рвётся:
+
+```powershell
+$e=Read-Host 'Адрес почты'; $d0=($e -split '@')[-1].ToLower(); $doms=@($d0); $p=$d0.Split('.'); for($i=1;$i -le $p.Count-2;$i++){ $doms+=($p[$i..($p.Count-1)] -join '.') }; $doms+="$env:USERDNSDOMAIN".ToLower(); $doms | Where-Object { $_ } | Select-Object -Unique | ForEach-Object { $d=$_; Write-Host "=== $d ===" -ForegroundColor Cyan; $mx=@(Resolve-DnsName $d -Type MX -ErrorAction SilentlyContinue | Where-Object NameExchange | ForEach-Object{$_.NameExchange.TrimEnd('.')}); if($mx){Write-Host "MX: $($mx -join ', ')" -ForegroundColor Green}else{Write-Host 'MX: нет' -ForegroundColor DarkGray}; (@($mx)+@("mail.$d","imap.$d","smtp.$d","owa.$d")) | Where-Object{$_} | Select-Object -Unique | ForEach-Object { $h=$_; $o=@(); foreach($port in 993,143,587,465,443){ $c=New-Object Net.Sockets.TcpClient; $k=$false; try{$k=$c.ConnectAsync($h,$port).Wait(1200) -and $c.Connected}catch{}; $c.Close(); if($k){$o+=$port} }; if($o){Write-Host ("  {0,-34} {1}" -f $h,($o -join ',')) -ForegroundColor Yellow} } }
+```
+
+Она сама берёт домен из адреса, добавляет родительские домены (`nt.eprog.xxx.ru` → `eprog.xxx.ru` → `xxx.ru`),
+домен Windows, затем проверяет MX и порты 993/143/587/465/443.
+
+### Многострочный вариант (если вставляете файлом, а не в консоль)
 
 Откройте PowerShell (Пуск → набрать `PowerShell` → Enter) и вставьте блок целиком
 (правый клик в окне = вставка), затем Enter:
