@@ -34,11 +34,12 @@ Test-NetConnection imap.company.ru -Port 993
 
 1. **[docs/setup-windows10.md](docs/setup-windows10.md)** — окружение под Windows 10 (Docker vs npm, n8n, Open WebUI, автозапуск).
 2. **[docs/routine-folder-digest.md](docs/routine-folder-digest.md)** — первый рабочий сценарий: папка → разбор моделью → отчёт в Markdown/CSV.
-3. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: диагностика IMAP, просмотр входящих/исходящих, пересылка на личный адрес.
-4. **[docs/no-telegram-phone-access.md](docs/no-telegram-phone-access.md)** — управление с телефона без Telegram: своё APK, веб-интерфейс (PWA), MAX/VK Teams, ntfy.
-5. **[android/](android/)** — своё APK: готовый файл в [релизе apk-latest](https://github.com/dvp1217/Myagent/releases/tag/apk-latest), пересборка в Actions ([инструкция](android/README.md)).
-6. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт, файлы ПК, RDP через Tailscale, безопасность.
-7. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
+3. **[docs/desktop-app.md](docs/desktop-app.md)** — **MailAgent.exe**: обычная программа для Windows, без PowerShell и Python (готовый файл в [релизе](https://github.com/dvp1217/Myagent/releases/tag/exe-latest)).
+4. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: диагностика IMAP, просмотр входящих/исходящих, пересылка на личный адрес.
+5. **[docs/no-telegram-phone-access.md](docs/no-telegram-phone-access.md)** — управление с телефона без Telegram: своё APK, веб-интерфейс (PWA), MAX/VK Teams, ntfy.
+6. **[android/](android/)** — своё APK: готовый файл в [релизе apk-latest](https://github.com/dvp1217/Myagent/releases/tag/apk-latest), пересборка в Actions ([инструкция](android/README.md)).
+7. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт, файлы ПК, RDP через Tailscale, безопасность.
+8. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
 
 ## Быстрый старт (рутина, без Docker)
 
@@ -51,17 +52,21 @@ C:\agent\venv\Scripts\python.exe .\scripts\folder_digest.py `
   --inbox C:\agent\inbox --report C:\agent\reports\digest --dry-run
 ```
 
-Почта с телефона — сначала на демо-данных, без реального ящика:
+Самый простой путь — скачать `MailAgent.exe` (см. [docs/desktop-app.md](docs/desktop-app.md)) и заполнить настройки в окне.
+
+Из терминала — сначала на демо-данных, без реального ящика:
 
 ```powershell
 $env:MAIL_MODE="demo"; python scripts\mail_agent.py --scan
 python scripts\mail_agent.py --web --token demo123     # http://127.0.0.1:8765
 ```
 
-Открыт ли IMAP у рабочей почты (заодно покажет, кто её хостит):
+Открыт ли IMAP у рабочей почты (домен определяется сам, подставлять ничего не надо):
 
 ```powershell
-python scripts\imap_probe.py --email ivanov@company.ru
+powershell -ExecutionPolicy Bypass -File C:\agent\scripts\find-mail-domain.ps1
+# или, если адрес уже знаете:
+python C:\agent\scripts\imap_probe.py --email ivanov@company.ru
 ```
 
 Тесты (не требуют ни GPU, ни Ollama, ни почты — поднимают фейковые серверы):

@@ -47,6 +47,10 @@ mail_agent.py  ──IMAP readonly──►  рабочий ящик (INBOX + О
 
 ---
 
+> **Самый быстрый путь:** скачать `MailAgent.exe` (см. `docs/desktop-app.md`) и заполнить
+> настройки в окне — без Python, PowerShell и команд. Всё, что ниже, нужно для случая
+> «хочу понимать, что происходит» и для веб/телефонного доступа.
+
 # Шаг -1: файлы должны быть на ПК
 
 Скрипты живут в этом репозитории, а не в `C:\Users\<вы>`. Ошибка
@@ -93,6 +97,14 @@ python scripts\imap_probe.py --email ivanov@company.ru --password "пароль-
 ```
 
 Скрипт делает три вещи: смотрит MX-запись домена (кто обслуживает почту), проверяет доступность IMAP-портов на кандидатах (`imap.<домен>`, `mail.<домен>`, известные провайдеры) и, если дали пароль, пытается войти и перечислить папки. Ничего не отправляет и не меняет.
+
+Если домен неизвестен (частый случай в корпоративной сети), используйте версию, которая
+определяет всё сама — логин, UPN, домен Active Directory, MX, autodiscover и порты:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1
+powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1 -Email ivanov@company.ru
+```
 
 ## Как понять, кто хостит вашу почту
 
