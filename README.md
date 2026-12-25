@@ -2,14 +2,17 @@
 
 Локальный AI-агент на домашнем ПК: план сборки, стартовая конфигурация и рабочие скрипты.
 
-**Железо:** i5-13400 · 32 ГБ RAM · RTX 4060 8 ГБ · SSD 500 ГБ · **Windows 10**
-**Профиль:** рутина по расписанию + гибрид с облаком на сложных шагах.
+**Железо:** i5-13400 · 32 ГБ RAM · RTX 4060 8 ГБ · SSD 500 ГБ
+**ОС:** Windows 10 Pro 22H2 (19045.6456) — Docker Desktop поддерживается, RDP встроен
+**Профиль:** рутина по расписанию + гибрид с облаком на сложных шагах
 
 ## С чего начать
 
 1. **[docs/setup-windows10.md](docs/setup-windows10.md)** — окружение под Windows 10 (Docker vs npm, n8n, Open WebUI, автозапуск).
 2. **[docs/routine-folder-digest.md](docs/routine-folder-digest.md)** — первый рабочий сценарий: папка → разбор моделью → отчёт в Markdown/CSV.
-3. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
+3. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: просмотр входящих/исходящих и пересылка на личный адрес по команде из Telegram.
+4. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт и любые программы ПК (RDP через Tailscale), файлы, безопасность.
+5. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
 
 ## Быстрый старт (рутина, без Docker)
 
@@ -22,10 +25,18 @@ C:\agent\venv\Scripts\python.exe .\scripts\folder_digest.py `
   --inbox C:\agent\inbox --report C:\agent\reports\digest --dry-run
 ```
 
-Смоук-тест (не требует ни GPU, ни Ollama — поднимает фейковый сервер):
+Почта с телефона (сначала на демо-данных, без реального ящика):
+
+```powershell
+$env:MAIL_MODE="demo"; python scripts\mail_agent.py --scan
+python scripts\mail_agent.py --serve          # http://127.0.0.1:8765
+```
+
+Тесты (не требуют ни GPU, ни Ollama, ни почты — поднимают фейковые серверы):
 
 ```powershell
 python tests\test_folder_digest.py
+python tests\test_mail_agent.py
 ```
 
 ## Если Docker на вашей сборке Win10 работает
