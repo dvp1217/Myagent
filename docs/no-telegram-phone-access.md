@@ -18,9 +18,11 @@ Telegram как канал отпадает — значит нужен свой
 
 Приложение лежит в `android/`, собирается в GitHub Actions и ставится на телефон как обычный APK.
 
-```text
-Вкладка Actions -> build-apk -> последний запуск -> Artifacts -> mail-agent-apk
-```
+**Готовая ссылка (открывается с телефона):**
+https://github.com/dvp1217/Myagent/releases/download/apk-latest/app-debug.apk
+
+Пересобрать: пуш в `android/**` → Actions сам обновляет этот релиз.
+Или вручную: `Actions → build-apk → Run workflow`.
 
 Подробности — `android/README.md`. Внутри это оболочка (WebView) вокруг вашего же интерфейса, поэтому:
 
