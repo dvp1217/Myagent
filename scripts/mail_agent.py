@@ -48,6 +48,7 @@ import os
 import re
 import secrets
 import smtplib
+import socket
 import ssl
 import sys
 import time
@@ -150,6 +151,8 @@ class Config:
 
     def apply_env(self) -> "Config":
         """Переменные окружения поверх значений из файла: env всегда главнее."""
+        self.imap_host = normalize_host(self.imap_host)
+        self.smtp_host = normalize_host(self.smtp_host)
         for env_name, (field_name, caster) in self._ENV_MAP.items():
             raw = os.environ.get(env_name)
             if raw is None or not raw.strip():
@@ -204,6 +207,150 @@ class Config:
         except OSError:
             pass
         return config_path
+
+
+# ---------------------------------------------------------------------------
+# Проверка настроек: имена хостов, подключение, вход
+# ---------------------------------------------------------------------------
+def normalize_host(value: str) -> str:
+    """Привести имя сервера к виду, который точно разрешается.
+
+    Люди копируют из документации «https://mail.company.ru/», вставляют с
+    пробелом или точкой на конце — и Python падает с getaddrinfo failed.
+    """
+    host = (value or "").strip()
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", host, flags=re.I)   # http:// https://
+    host = host.split("/")[0].split("?")[0].strip()
+    host = host.replace(" ", "").replace("\u00a0", "")
+    host = host.rstrip(".")                                          # FQDN с точкой
+    host = re.sub(r":[0-9]+$", "", host)                             # «host:993» в поле хоста
+    return host.lower()
+
+
+def describe_dns_error(host: str) -> str:
+    if not host:
+        return "Не указан сервер."
+    if " " in host:
+        return "В имени сервера есть пробел: «" + host + "». Уберите пробелы."
+    if "://" in host:
+        return "В имени сервера осталась схема: «" + host + "». Нужно только имя, без https://"
+    return ("Имя «" + host + "» не разрешается через DNS.\n"
+            "Проверьте: 1) нет ли опечатки; 2) вы в корпоративной сети или VPN; "
+            "3) верное ли имя сервера посоветовал ИТ.")
+
+
+def _probe_imap_login(host: str, port: int, user: str, password: str,
+                      timeout: float = 8.0) -> tuple[bool, str, list[str]]:
+    """Проверить вход и вернуть (успех, текст ошибки/пояснение, папки)."""
+    client = None
+    try:
+        client = imaplib.IMAP4_SSL(host, port, timeout=timeout)
+        caps = " ".join(getattr(client, "capabilities", ())).upper()
+        try:
+            client.login(user, password)
+        except imaplib.IMAP4.error as exc:
+            text = str(exc)
+            lowered = text.lower()
+            if "logindisabled" in lowered or "privacyrequired" in lowered or "NTLM" in caps:
+                return (False,
+                        "сервер не принимает вход по паролю (только NTLM/OAuth). "
+                        "Ответ: " + text[:120], [])
+            if "authenticationfailed" in lowered or "invalid" in lowered or "failed" in lowered:
+                return (False,
+                        "сервер отклонил логин или пароль.\n"
+                        "Проверьте формат логина: сначала «логин@домен», затем «ДОМЕН\\логин».\n"
+                        "Ответ сервера: " + text[:120], [])
+            return False, "ошибка входа: " + text[:160], []
+
+        folders: list[str] = []
+        status, data = client.list()
+        if status == "OK":
+            for item in data or []:
+                text = item.decode(errors="replace") if isinstance(item, bytes) else str(item)
+                match = re.search(r'"([^"]+)"\s*$', text)
+                if match:
+                    folders.append(match.group(1))
+        return True, "вход выполнен", folders
+    except Exception as exc:  # noqa: BLE001
+        return False, type(exc).__name__ + ": " + str(exc), []
+    finally:
+        if client is not None:
+            try:
+                client.logout()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def diagnose_connection(cfg: "Config", check_login: bool = True) -> str:
+    """Понятный отчёт вместо «getaddrinfo failed». Используется кнопкой «Проверить»."""
+    host = normalize_host(cfg.imap_host)
+    port = int(cfg.imap_port or 993)
+    smtp_host = normalize_host(cfg.smtp_host)
+    smtp_port = int(cfg.smtp_port or 587)
+
+    lines: list[str] = [
+        "Режим: " + ("демо (без почты)" if cfg.mode == "demo" else "IMAP"),
+        f"IMAP: {host or '—'}:{port}",
+        f"SMTP: {smtp_host or '—'}:{smtp_port}",
+        "Логин: " + (cfg.user or "—"),
+        "Пароль: " + ("задан" if cfg.password else "НЕ задан"),
+        f"Папки: {cfg.inbox} / {cfg.sent}",
+        "",
+    ]
+
+    if not host:
+        lines.append("ИТОГ: не указан IMAP-сервер. Заполните поле «IMAP-сервер».")
+        return "\n".join(lines)
+
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
+        addresses = sorted({info[4][0] for info in infos})
+        lines.append("1) DNS: имя разрешается в " + ", ".join(addresses) + " — ок")
+    except socket.gaierror as exc:
+        lines.append(f"1) DNS: ОШИБКА ({exc})")
+        lines.append(describe_dns_error(cfg.imap_host))
+        lines.append("")
+        lines.append("ИТОГ: имя сервера не разрешается — до входа дело не дошло.")
+        return "\n".join(lines)
+
+    try:
+        with socket.create_connection((host, port), timeout=8):
+            pass
+        lines.append(f"2) Порт {port}: открыт — ок")
+    except OSError as exc:
+        lines.append(f"2) Порт {port}: не открывается ({exc})")
+        lines.append("")
+        lines.append("ИТОГ: порт закрыт. Проверьте VPN или корпоративную сеть.")
+        return "\n".join(lines)
+
+    if smtp_host:
+        try:
+            with socket.create_connection((smtp_host, smtp_port), timeout=8):
+                lines.append(f"3) SMTP {smtp_host}:{smtp_port}: доступен — ок")
+        except OSError as exc:
+            lines.append(f"3) SMTP {smtp_host}:{smtp_port}: недоступен ({exc})")
+            lines.append("   Попробуйте порт 465 вместо 587.")
+
+    if not check_login:
+        return "\n".join(lines)
+
+    if not cfg.user or not cfg.password:
+        lines.append("4) Вход: пропущен — не задан логин или пароль")
+        lines.append("")
+        lines.append("ИТОГ: заполните логин и пароль.")
+        return "\n".join(lines)
+
+    ok, message, folders = _probe_imap_login(host, port, cfg.user, cfg.password)
+    lines.append("4) Вход: " + ("ок" if ok else "ОШИБКА") + " — " + message)
+    if folders:
+        lines.append(f"   Папки ({len(folders)}): " + ", ".join(folders[:8]))
+        chosen = pick_folder(folders, cfg.sent)
+        if chosen != cfg.sent:
+            lines.append(f"   Папка исходящих будет: {chosen}")
+    lines.append("")
+    lines.append("ИТОГ: " + ("всё работает, можно читать почту."
+                             if ok else "смотрите пункт 4 — там причина."))
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

@@ -80,14 +80,52 @@ class SettingsDialog(tk.Toplevel):
         buttons.grid(row=len(rows) + 1, column=0, columnspan=2, pady=(12, 0), sticky="e")
         ttk.Button(buttons, text="Отмена", command=self.destroy).pack(side="right", padx=(8, 0))
         ttk.Button(buttons, text="Сохранить", command=self.save).pack(side="right")
+        ttk.Button(buttons, text="Проверить связь",
+                   command=self.test_connection).pack(side="left")
 
     def _value(self, label: str) -> str:
         return self.entries[label].get().strip()
 
+    def collect(self) -> ma.Config:
+        """Собрать настройки из полей формы (без сохранения на диск)."""
+        cfg = ma.Config(**{k: v for k, v in self.parent.cfg.__dict__.items()})
+        cfg.imap_host = ma.normalize_host(self._value("IMAP-сервер"))
+        cfg.smtp_host = ma.normalize_host(self._value("SMTP-сервер"))
+        cfg.user = self._value("Логин (адрес почты)")
+        cfg.password = self._value("Пароль приложения")
+        cfg.inbox = self._value("Папка входящих") or "INBOX"
+        cfg.sent = self._value("Папка исходящих") or "Sent"
+        cfg.web_token = self._value("Токен для веб-версии")
+        for label, attr in (("IMAP-порт", "imap_port"), ("SMTP-порт", "smtp_port")):
+            try:
+                value = int(self._value(label) or 0)
+                if value:
+                    setattr(cfg, attr, value)
+            except ValueError:
+                pass
+        targets = [a.strip().lower() for a in
+                   self._value("Пересылать на адрес").replace(";", ",").split(",") if a.strip()]
+        cfg.allowed_forward_to = targets
+        cfg.mode = "imap" if (cfg.imap_host and cfg.user and cfg.password) else "demo"
+        return cfg
+
+    def test_connection(self) -> None:
+        """Проверить DNS, порты и вход прямо из формы — до сохранения."""
+        cfg = self.collect()
+        self.configure(cursor="watch")
+        self.update_idletasks()
+        try:
+            report = ma.diagnose_connection(cfg)
+        except Exception as exc:  # noqa: BLE001
+            report = "Ошибка проверки: " + str(exc)
+        finally:
+            self.configure(cursor="")
+        messagebox.showinfo("Проверка подключения", report)
+
     def save(self) -> None:
         cfg = self.parent.cfg
-        cfg.imap_host = self._value("IMAP-сервер")
-        cfg.smtp_host = self._value("SMTP-сервер")
+        cfg.imap_host = ma.normalize_host(self._value("IMAP-сервер"))
+        cfg.smtp_host = ma.normalize_host(self._value("SMTP-сервер"))
         cfg.user = self._value("Логин (адрес почты)")
         cfg.password = self._value("Пароль приложения")
         cfg.inbox = self._value("Папка входящих") or "INBOX"
@@ -138,6 +176,7 @@ class MailAgentApp:
             ("Журнал", lambda: self.run("/log")),
             ("Переслать выбранное", self.forward_selected),
             ("Обновить", self.refresh_list),
+            ("Проверить связь", self.check_connection),
             ("Настройки", self.open_settings),
         ):
             ttk.Button(toolbar, text=text, command=action).pack(side="left", padx=3)
@@ -191,10 +230,29 @@ class MailAgentApp:
             self.app = None
             self.write(f"Не удалось создать агента: {exc}")
             return
-        mode = "демо-режим (без почты)" if self.cfg.mode == "demo" else f"IMAP {self.cfg.imap_host}"
+        mode = "демо-режим (без почты)" if self.cfg.mode == "demo" else "IMAP " + (self.cfg.imap_host or "")
+        self.root.title(f"{APP_TITLE} — {self.cfg.user or 'демо-режим'}")
         self.status.configure(text=f"{mode}  ·  ящик: {self.cfg.user or '—'}  ·  "
                                    f"пересылка на: {', '.join(self.cfg.allowed_forward_to) or 'не настроена'}")
+        self.write("Текущие настройки: IMAP " + (self.cfg.imap_host or "—") +
+                   ":" + str(self.cfg.imap_port) +
+                   ", SMTP " + (self.cfg.smtp_host or "—") + ":" + str(self.cfg.smtp_port) +
+                   ", логин " + (self.cfg.user or "—") +
+                   ", пароль " + ("задан" if self.cfg.password else "НЕ задан") +
+                   ", папки " + self.cfg.inbox + "/" + self.cfg.sent)
         self.refresh_list()
+
+    def check_connection(self) -> None:
+        """Кнопка «Проверить связь»: понятный отчёт вместо голой ошибки Python."""
+        self.busy(True)
+        try:
+            report = ma.diagnose_connection(self.cfg)
+        except Exception as exc:  # noqa: BLE001
+            report = "Ошибка проверки: " + str(exc)
+        finally:
+            self.busy(False)
+        self.write("=== Проверка подключения ===\n" + report)
+        messagebox.showinfo(APP_TITLE, report)
 
     def write(self, text: str) -> None:
         self.output.configure(state="normal")
