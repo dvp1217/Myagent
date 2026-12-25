@@ -305,3 +305,25 @@ if __name__ == "__main__":
                 print(f"FAIL {name}: {exc}")
     print("\nВсе тесты пройдены" if not failures else f"\nПровалено: {failures}")
     raise SystemExit(1 if failures else 0)
+
+
+def test_pick_folder_russian_and_english() -> None:
+    """Папка «Отправленные» называется по-разному — должны находить её сами."""
+    names = ["INBOX", "Отправленные", "Удалённые", "Черновики"]
+    assert ma.pick_folder(names, "Sent") == "Отправленные"
+
+    english = ["INBOX", "Sent Items", "Drafts"]
+    assert ma.pick_folder(english, "Отправленные") == "Sent Items"
+
+    gmail = ["INBOX", "[Gmail]/Sent Mail"]
+    assert ma.pick_folder(gmail, "Sent") == "[Gmail]/Sent Mail"
+
+    exact = ["INBOX", "Sent"]
+    assert ma.pick_folder(exact, "Sent") == "Sent"
+
+    # регистр не важен
+    assert ma.pick_folder(["inbox", "sent items"], "Sent Items") == "sent items"
+
+    # ничего не подошло и список пуст — оставляем как задано
+    assert ma.pick_folder(["INBOX"], "Sent") == "Sent"
+    assert ma.pick_folder([], "Sent") == "Sent"

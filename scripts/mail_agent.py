@@ -65,6 +65,32 @@ RECENT_SCAN = 200        # сколько последних писем папк
 DEFAULT_TTL = 600        # сколько живёт код подтверждения, секунд
 MAX_ATTACH_TOTAL = 20 * 1024 * 1024   # лимит вложений при пересылке, байт
 
+# Exchange и разные клиенты называют исходящие по-разному
+SENT_FOLDER_CANDIDATES = (
+    "Отправленные", "Sent", "Sent Items", "Sent Messages",
+    "Отправлено", "Исходящие", "[Gmail]/Sent Mail",
+)
+
+
+def pick_folder(names: list[str], preferred: str,
+                candidates: tuple[str, ...] = SENT_FOLDER_CANDIDATES) -> str:
+    """Выбрать реальное имя папки: точное совпадение, потом типовые варианты.
+
+    Нужно потому, что папка «Отправленные» в русском Exchange называется
+    «Отправленные», в английском — «Sent Items», а в Gmail — «[Gmail]/Sent Mail».
+    """
+    if not names:
+        return preferred
+    if preferred in names:
+        return preferred
+    lowered = {name.lower(): name for name in names}
+    if preferred.lower() in lowered:
+        return lowered[preferred.lower()]
+    for candidate in candidates:
+        if candidate.lower() in lowered:
+            return lowered[candidate.lower()]
+    return preferred
+
 
 # ---------------------------------------------------------------------------
 # Конфигурация
@@ -323,7 +349,15 @@ class ImapStore:
         out.sort(key=lambda pair: int(pair[0]))
         return out
 
+    def _resolve(self, folder: str) -> str:
+        """Если папки с таким именем нет — подобрать типовое (Отправленные/Sent...)."""
+        try:
+            return pick_folder(self.folders(), folder)
+        except Exception:  # noqa: BLE001 — не смогли узнать список, работаем как есть
+            return folder
+
     def recent(self, folder: str, limit: int = 20) -> list[Message]:
+        folder = self._resolve(folder)
         raws = self._recent_raw(folder, min(limit, RECENT_SCAN))
         messages = [parse_message(payload, folder, uid) for uid, payload in raws]
         messages.sort(key=lambda m: m.date or dt.datetime.min, reverse=True)
@@ -333,6 +367,7 @@ class ImapStore:
         # Локальная фильтрация вместо IMAP SEARCH: не ломается на кодировках
         # и не зависит от поддержки CHARSET UTF-8 конкретным сервером.
         needle = query.lower().strip()
+        folder = self._resolve(folder)
         raws = self._recent_raw(folder, RECENT_SCAN)
         found = []
         for uid, payload in raws:

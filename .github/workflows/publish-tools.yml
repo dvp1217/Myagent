@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - 'scripts/*.ps1'
+      - 'scripts/imap_probe.py'
       - '.github/workflows/publish-tools.yml'
   workflow_dispatch:
 
@@ -33,6 +34,7 @@ jobs:
             scripts/find-mail-domain.ps1 \
             scripts/diagnose-mail.ps1 \
             scripts/what-shortcut.ps1 \
+            scripts/imap_probe.py \
             --clobber
           echo "--- в релизе:"
           gh release view tools-latest --json assets -q '.assets[] | "\(.name) \(.size) байт"'
