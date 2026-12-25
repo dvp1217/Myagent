@@ -1,0 +1,38 @@
+name: publish-tools
+
+# Публикует PowerShell-скрипты диагностики как обычные файлы в релизе tools-latest,
+# чтобы их можно было скачать с ПК без git и без клонирования репозитория.
+
+on:
+  push:
+    paths:
+      - 'scripts/*.ps1'
+      - '.github/workflows/publish-tools.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+
+      - name: Обновить релиз tools-latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view tools-latest > /dev/null 2>&1 || \
+            gh release create tools-latest --prerelease \
+              --title "Скрипты диагностики (.ps1)" \
+              --notes "Скачать и запустить: powershell -ExecutionPolicy Bypass -File .\\имя-файла.ps1"
+          gh release upload tools-latest \
+            scripts/quick-check-mail.ps1 \
+            scripts/find-mail-domain.ps1 \
+            scripts/diagnose-mail.ps1 \
+            scripts/what-shortcut.ps1 \
+            --clobber
+          echo "--- в релизе:"
+          gh release view tools-latest --json assets -q '.assets[] | "\(.name) \(.size) байт"'
