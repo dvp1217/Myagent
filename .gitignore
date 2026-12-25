@@ -30,3 +30,12 @@ node_modules/
 
 # Логи
 *.log
+
+# Рабочие папки агента (локальные данные)
+inbox/
+reports/
+logs/
+_done/
+_failed/
+digest.md
+digest.csv
