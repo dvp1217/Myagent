@@ -7,9 +7,13 @@
   * по команде пересылает выбранное письмо на личный адрес через SMTP;
   * свой веб-интерфейс (PWA для телефона) + просмотрщик почты (`--web`).
 
-Почему Telegram, а не «свой API»: телефон уже в нём, не нужен ни VPN, ни
-открытый порт, ни домен. Бот работает long-polling'ом — исходящих
-соединений из вашей сети нет.
+Каналы управления (любой на выбор, логика общая):
+  * `--web`  — свой веб-интерфейс (PWA) для телефона, без сторонних сервисов;
+  * `--max`  — бот в мессенджере MAX (platform-api2.max.ru);
+  * `--bot`  — бот в Telegram, если он доступен.
+
+Все каналы работают long-polling'ом: исходящих соединений из вашей сети нет,
+открытые порты и домен не нужны.
 
 Жёсткие ограничения (осознанные, не отключайте):
   1. ALLOWED_CHAT_IDS — единственные чаты, которым бот вообще отвечает;
@@ -84,6 +88,7 @@ class Config:
     serve_host: str = "127.0.0.1"
     serve_port: int = 8765
     web_token: str = ""
+    max_token: str = ""
 
     @staticmethod
     def from_env() -> "Config":
@@ -115,6 +120,7 @@ class Config:
             serve_host=env("SERVE_HOST", "127.0.0.1"),
             serve_port=env_int("SERVE_PORT", 8765),
             web_token=env("MAIL_TOKEN"),
+            max_token=env("MAX_TOKEN"),
         )
 
 
@@ -439,6 +445,72 @@ class Telegram:
         result = self.call("getUpdates", payload, timeout=timeout + 15)
         return result.get("result", [])
 
+    def poll(self, cursor) -> tuple[list[tuple[int, str]], object]:
+        out: list[tuple[int, str]] = []
+        for update in self.updates(cursor):
+            cursor = update["update_id"] + 1
+            message = update.get("message") or {}
+            chat_id = (message.get("chat") or {}).get("id")
+            text = message.get("text") or ""
+            if chat_id is not None and text:
+                out.append((chat_id, text))
+        return out, cursor
+
+
+class Max:
+    """Канал через мессенджер MAX (platform-api2.max.ru).
+
+    Токен передаётся ТОЛЬКО в заголовке Authorization (без Bearer) — в адресе
+    его передавать больше нельзя. Long polling — режим для разработки:
+    официально MAX требует webhook для постоянной работы.
+    """
+
+    MAX_TEXT = 3900          # лимит MAX — 4000 символов на сообщение
+    BASE = "https://platform-api2.max.ru"
+
+    def __init__(self, token: str, base: str | None = None):
+        self.token = token
+        self.base = (base or self.BASE).rstrip("/")
+
+    def _call(self, method: str, path: str, payload: dict | None = None,
+              params: dict | None = None, timeout: int = 40) -> dict:
+        url = f"{self.base}{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(
+            url, data=data, method=method,
+            headers={"Authorization": self.token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw.strip() else {}
+
+    def me(self) -> dict:
+        return self._call("GET", "/me", timeout=20)
+
+    def send(self, chat_id: int, text: str) -> None:
+        for start in range(0, max(len(text), 1), self.MAX_TEXT):
+            chunk = text[start:start + self.MAX_TEXT] or " "
+            self._call("POST", "/messages", {"text": chunk},
+                       params={"user_id": chat_id, "disable_link_preview": "true"},
+                       timeout=30)
+
+    def poll(self, cursor) -> tuple[list[tuple[int, str]], object]:
+        params = {"timeout": 30, "types": "message_created"}
+        if cursor is not None:
+            params["marker"] = cursor
+        data = self._call("GET", "/updates", params=params, timeout=40)
+        out: list[tuple[int, str]] = []
+        for update in data.get("updates") or []:
+            if update.get("update_type") != "message_created":
+                continue
+            message = update.get("message") or {}
+            user_id = (message.get("sender") or {}).get("user_id")
+            text = (message.get("body") or {}).get("text") or ""
+            if user_id is not None and text:
+                out.append((int(user_id), text))
+        return out, data.get("marker", cursor)
+
 
 class FakeTelegram:
     """Для тестов: вместо сети — список исходящих сообщений."""
@@ -631,17 +703,13 @@ class App:
 
     # --- длинный поллинг --------------------------------------------------
     def run_bot(self) -> None:
-        offset = None
-        print("Бот запущен. Ctrl+C — остановить.", flush=True)
+        cursor = None
+        print(f"Канал: {type(self.tg).__name__}. Ctrl+C — остановить.", flush=True)
         while True:
             try:
-                for update in self.tg.updates(offset):
-                    offset = update["update_id"] + 1
-                    message = update.get("message") or {}
-                    chat_id = (message.get("chat") or {}).get("id")
-                    text = message.get("text") or ""
-                    if chat_id is None or not text:
-                        continue
+                messages, cursor = self.tg.poll(cursor)
+                for chat_id, text in messages:
+                    self.audit("command", chat=chat_id, text=text[:200])
                     self.tg.send(chat_id, self.handle(chat_id, text))
             except KeyboardInterrupt:
                 print("Остановлено.")
@@ -964,6 +1032,8 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--web", "--serve", dest="web", action="store_true",
                        help="веб-интерфейс: чат-агент для телефона + просмотрщик почты")
     group.add_argument("--bot", action="store_true", help="запустить Telegram-бота")
+    group.add_argument("--max", dest="max_bot", action="store_true",
+                       help="запустить бота в мессенджере MAX")
     group.add_argument("--demo-command", metavar="TEXT", help="выполнить команду локально (отладка)")
     parser.add_argument("--folder", default=None, help="папка для --scan")
     parser.add_argument("--port", type=int, default=None, help="порт веб-интерфейса")
@@ -1001,6 +1071,17 @@ def main(argv: list[str] | None = None) -> int:
         app = build_app(cfg, telegram=FakeTelegram())
         chat = cfg.allowed_chat_ids[0] if cfg.allowed_chat_ids else 1
         print(app.handle(chat, args.demo_command))
+        return 0
+
+    if args.max_bot:
+        if not cfg.max_token:
+            print("Не задан MAX_TOKEN (см. docs/no-telegram-phone-access.md).", file=sys.stderr)
+            return 2
+        if not cfg.allowed_chat_ids:
+            print("Не задан ALLOWED_CHAT_IDS — бот не должен отвечать всем подряд.",
+                  file=sys.stderr)
+            return 2
+        build_app(cfg, telegram=Max(cfg.max_token)).run_bot()
         return 0
 
     app = build_app(cfg)

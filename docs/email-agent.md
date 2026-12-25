@@ -47,6 +47,41 @@ mail_agent.py  ──IMAP readonly──►  рабочий ящик (INBOX + О
 
 ---
 
+# Шаг -1: файлы должны быть на ПК
+
+Скрипты живут в этом репозитории, а не в `C:\Users\<вы>`. Ошибка
+`can't open file 'scripts\imap_probe.py'` означает именно это — файла нет на диске.
+
+```powershell
+git clone -b arena/866e8201-myagent https://github.com/dvp1217/Myagent.git C:\agent
+cd C:\agent
+python scripts\imap_probe.py --email ivanov@company.ru
+```
+
+Нет git — скачайте ZIP: страница репозитория → выбор ветки → `Code` → `Download ZIP` → распаковать в `C:\agent`.
+Устанавливать зависимости для диагностики не нужно: `imap_probe.py` использует только стандартную библиотеку.
+
+Если ставить Python не хочется, та же проверка есть на PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\diagnose-mail.ps1 -Email ivanov@company.ru
+```
+
+А совсем без файлов работают три команды, которые всегда под рукой:
+
+```powershell
+nslookup -type=MX company.ru                 # кто хостит почту
+Test-NetConnection imap.company.ru -Port 993 # открыт ли IMAP-порт
+# проверка входа (нужен Python):
+python -c "import imaplib,getpass;c=imaplib.IMAP4_SSL('imap.company.ru',993);print(c.login('ivanov@company.ru',getpass.getpass('pass: ')));print(c.list())"
+```
+
+**Как читать ответ последней команды:**
+- `('OK', [...])` и список папок → IMAP работает, можно настраивать агента;
+- `AUTHENTICATIONFAILED` → нужен пароль приложения (или IMAP выключен для ящика);
+- `LOGINDISABLED` / `PRIVACYREQUIRED` → сервер требует OAuth2, пароль не поможет;
+- таймаут/`Connection refused` → порт закрыт, IMAP выключен администратором или доступен только из корпоративной сети.
+
 # Шаг 0 (главный): открыт ли у вас IMAP
 
 Это тот вопрос, от которого зависит всё остальное. Проверяется одной командой:

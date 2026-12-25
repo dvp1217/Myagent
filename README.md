@@ -6,6 +6,30 @@
 **ОС:** Windows 10 Pro 22H2 (19045.6456) — Docker Desktop поддерживается, RDP встроен
 **Профиль:** рутина по расписанию + гибрид с облаком на сложных шагах
 
+## Сначала — файлы на своём ПК
+
+Скрипты из этого репозитория не появляются на компьютере сами. Пока их нет,
+`python scripts\imap_probe.py` выдаст «can't open file ... No such file or directory» —
+он ищет файл в текущей папке, а не в репозитории.
+
+```powershell
+# вариант 1: git (ветка с актуальным кодом)
+git clone -b arena/866e8201-myagent https://github.com/dvp1217/Myagent.git C:\agent
+# вариант 2: без git — GitHub -> Code -> Download ZIP -> распаковать в C:\agent
+
+cd C:\agent
+python scripts\imap_probe.py --email ivanov@company.ru
+```
+
+Проверка почвы без Python и без репозитория (одна команда в PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\diagnose-mail.ps1 -Email ivanov@company.ru
+# или совсем без файлов:
+nslookup -type=MX company.ru
+Test-NetConnection imap.company.ru -Port 993
+```
+
 ## С чего начать
 
 1. **[docs/setup-windows10.md](docs/setup-windows10.md)** — окружение под Windows 10 (Docker vs npm, n8n, Open WebUI, автозапуск).
