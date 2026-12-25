@@ -35,9 +35,10 @@ Test-NetConnection imap.company.ru -Port 993
 1. **[docs/setup-windows10.md](docs/setup-windows10.md)** — окружение под Windows 10 (Docker vs npm, n8n, Open WebUI, автозапуск).
 2. **[docs/routine-folder-digest.md](docs/routine-folder-digest.md)** — первый рабочий сценарий: папка → разбор моделью → отчёт в Markdown/CSV.
 3. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: диагностика IMAP, просмотр входящих/исходящих, пересылка на личный адрес.
-4. **[docs/no-telegram-phone-access.md](docs/no-telegram-phone-access.md)** — управление с телефона без Telegram: свой веб-интерфейс (PWA), MAX/VK Teams, ntfy.
-5. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт, файлы ПК, RDP через Tailscale, безопасность.
-6. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
+4. **[docs/no-telegram-phone-access.md](docs/no-telegram-phone-access.md)** — управление с телефона без Telegram: своё APK, веб-интерфейс (PWA), MAX/VK Teams, ntfy.
+5. **[android/README.md](android/README.md)** — сборка APK (GitHub Actions или Android Studio) и первый запуск.
+6. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт, файлы ПК, RDP через Tailscale, безопасность.
+7. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
 
 ## Быстрый старт (рутина, без Docker)
 

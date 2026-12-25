@@ -98,10 +98,14 @@ python scripts\imap_probe.py --email ivanov@company.ru --password "пароль-
 
 Три независимых способа, любой даёт ответ:
 
-1. **MX-запись** (скрипт делает это сам):
+1. **MX-запись** (скрипт делает это сам). Домен берите из своего адреса — часть после `@`:
    ```powershell
-   nslookup -type=MX company.ru
+   nslookup -type=MX ваш-домен.ru
    ```
+   Если в ответе только `primary name server` / `responsible mail addr` и нет строк
+   `mail exchanger =`, значит MX-записей нет: либо домен не почтовый (например, внутренний
+   Active Directory домен вида `eprog.company.ru`), либо почта ходит через другой домен.
+   Тогда смотрите домен после `@` в рабочем адресе и MX именно для него.
    - `*.mail.protection.outlook.com` → Microsoft 365 / Exchange Online;
    - `mx.yandex.net` → Яндекс 360;
    - `*.mail.ru` → Mail.ru / VK WorkMail;
@@ -110,7 +114,12 @@ python scripts\imap_probe.py --email ivanov@company.ru --password "пароль-
 
 2. **Заголовки любого письма.** В Outlook: открыть письмо → Файл → Свойства → «Заголовки Интернета». В веб-клиенте: «Показать оригинал» / «Свойства письма». Смотрите строки `Received:` и `X-MS-Exchange-*` (Exchange), `X-Yandex-*` (Яндекс).
 
-3. **Адрес веб-почты**, которым вы пользуетесь: `outlook.office.com` → M365, `mail.yandex.ru` → Яндекс, `e.mail.ru` → Mail.ru, `mail.company.ru/owa` → Exchange on-premise.
+3. **Внутренний сервер из вашей сети.** Если ПК в домене, имя контроллера/DNS подсказывает,
+   где живёт почта: `Resolve-DnsName -Type A sr-nt-001.eprog.company.ru`, затем
+   `Test-NetConnection sr-nt-001.eprog.company.ru -Port 993` и `-Port 443`.
+   Открытый 993 на внутреннем сервере = IMAP on-premise, но работает только из корпоративной сети.
+
+4. **Адрес веб-почты**, которым вы пользуетесь: `outlook.office.com` → M365, `mail.yandex.ru` → Яндекс, `e.mail.ru` → Mail.ru, `mail.company.ru/owa` → Exchange on-premise.
 
 Полезная проверка для M365: `nslookup -type=CNAME autodiscover.company.ru` → если ведёт на `autodiscover.outlook.com`, это точно Exchange Online.
 

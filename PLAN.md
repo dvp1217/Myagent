@@ -165,6 +165,11 @@ setx OLLAMA_CONTEXT_LENGTH 16384
 | `tests/test_imap_probe.py` | 7 тестов диагностики на фейковом IMAP-сервере |
 | `scripts/folder_digest.py` | рабочий скрипт рутины: извлечение текста, JSON-схема, эскалация в облако, отчёты MD+CSV |
 | `tests/test_folder_digest.py` | смоук-тест на фейковом Ollama и фейковом облаке (`python tests/test_folder_digest.py`) |
+| `android/` | своё Android-приложение (APK): оболочка вокруг веб-интерфейса агента |
+| `.github/workflows/build-apk.yml` | сборка debug-APK в GitHub Actions, артефакт для скачивания |
+| `scripts/diagnose-mail.ps1` | диагностика почты без Python: MX, порты IMAP |
+| `scripts/what-shortcut.ps1` | определяет, что за ярлык на рабочем столе: программа или сайт |
+| `tests/test_max_channel.py` | 6 тестов канала MAX на фейковом API |
 | `starter/docker-compose.yml` | Open WebUI + n8n + Qdrant (путь A, если Docker работает) |
 | `starter/setup-ollama.ps1` | переменные окружения под 8 ГБ VRAM + стартовые модели |
 | `starter/.env.example` | шаблон секретов (копируется в `starter/.env`, в git не попадает) |

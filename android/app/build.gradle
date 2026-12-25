@@ -1,0 +1,39 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'ru.agent.mail'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "ru.agent.mail"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+    }
+
+    buildTypes {
+        debug {
+            // debug-сборка подписывается отладочным ключом автоматически
+        }
+        release {
+            minifyEnabled false
+            // для личного использования достаточно debug-подписи
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+// Никаких зависимостей: только Android SDK. Меньше поводов сломаться сборке.
+dependencies { }

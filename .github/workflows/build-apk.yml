@@ -1,0 +1,54 @@
+name: build-apk
+
+# Собирает debug-APK приложения-оболочки и кладёт файл в артефакты запуска.
+# Готовый APK: вкладка Actions -> последний запуск -> раздел Artifacts -> mail-agent-apk.
+
+on:
+  push:
+    paths:
+      - 'android/**'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+
+      - name: JDK 17 (нужен AGP 8.x)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle 8.9
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.9'
+
+      - name: Лицензии и платформа SDK 34
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+
+      - name: Собрать debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Показать, что получилось
+        run: ls -lh app/build/outputs/apk/debug/
+
+      - name: Загрузить APK как артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: mail-agent-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 90
