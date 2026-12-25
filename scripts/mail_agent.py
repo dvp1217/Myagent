@@ -90,38 +90,94 @@ class Config:
     web_token: str = ""
     max_token: str = ""
 
+    # --- пути и файл настроек -------------------------------------------
+    @staticmethod
+    def default_path() -> Path:
+        """%APPDATA%\\MailAgent\\config.json на Windows, ~/.mail_agent/config.json иначе.
+
+        Файл лежит в профиле пользователя: другие учётные записи Windows его не видят.
+        Пароль хранится в открытом виде — используйте пароль приложения, не основной.
+        """
+        if os.name == "nt":
+            base = Path(os.environ.get("APPDATA") or Path.home())
+            return base / "MailAgent" / "config.json"
+        return Path.home() / ".mail_agent" / "config.json"
+
+    _ENV_MAP = {
+        "MAIL_MODE": ("mode", str),
+        "IMAP_HOST": ("imap_host", str),
+        "IMAP_PORT": ("imap_port", int),
+        "SMTP_HOST": ("smtp_host", str),
+        "SMTP_PORT": ("smtp_port", int),
+        "MAIL_USER": ("user", str),
+        "MAIL_PASSWORD": ("password", str),
+        "TELEGRAM_TOKEN": ("telegram_token", str),
+        "MAX_TOKEN": ("max_token", str),
+        "MAIL_TOKEN": ("web_token", str),
+        "MAIL_INBOX": ("inbox", str),
+        "MAIL_SENT": ("sent", str),
+        "SERVE_HOST": ("serve_host", str),
+        "SERVE_PORT": ("serve_port", int),
+        "PENDING_TTL": ("ttl", int),
+        "AUDIT_PATH": ("audit_path", Path),
+    }
+
+    def apply_env(self) -> "Config":
+        """Переменные окружения поверх значений из файла: env всегда главнее."""
+        for env_name, (field_name, caster) in self._ENV_MAP.items():
+            raw = os.environ.get(env_name)
+            if raw is None or not raw.strip():
+                continue
+            try:
+                setattr(self, field_name, caster(raw.strip()))
+            except (TypeError, ValueError):
+                continue
+        chats = [c for c in re.split(r"[,\s]+", os.environ.get("ALLOWED_CHAT_IDS", "").strip()) if c]
+        if chats:
+            self.allowed_chat_ids = [int(c) for c in chats if c.lstrip("-").isdigit()]
+        fwd = [a for a in re.split(r"[,\s]+", os.environ.get("ALLOWED_FORWARD_TO", "").strip()) if a]
+        if fwd:
+            self.allowed_forward_to = [a.lower() for a in fwd]
+        return self
+
     @staticmethod
     def from_env() -> "Config":
-        def env(name: str, default: str = "") -> str:
-            return os.environ.get(name, default).strip()
+        return Config().apply_env()
 
-        def env_int(name: str, default: int) -> int:
+    @classmethod
+    def load(cls, path: Path | None = None) -> "Config":
+        """Настройки: по умолчанию -> файл (если есть) -> переменные окружения."""
+        cfg = cls()
+        config_path = Path(path) if path else cls.default_path()
+        if config_path.exists():
             try:
-                return int(env(name) or default)
-            except ValueError:
-                return default
+                data = json.loads(config_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                data = {}
+            for key, value in data.items():
+                if hasattr(cfg, key) and key != "audit_path":
+                    setattr(cfg, key, value)
+            if isinstance(data.get("audit_path"), str):
+                cfg.audit_path = Path(data["audit_path"])
+        return cfg.apply_env()
 
-        chats = [c for c in re.split(r"[,\s]+", env("ALLOWED_CHAT_IDS")) if c]
-        return Config(
-            mode=env("MAIL_MODE", "demo").lower(),
-            imap_host=env("IMAP_HOST"),
-            imap_port=env_int("IMAP_PORT", 993),
-            smtp_host=env("SMTP_HOST"),
-            smtp_port=env_int("SMTP_PORT", 465),
-            user=env("MAIL_USER"),
-            password=env("MAIL_PASSWORD"),
-            telegram_token=env("TELEGRAM_TOKEN"),
-            allowed_chat_ids=[int(c) for c in chats if c.lstrip("-").isdigit()],
-            allowed_forward_to=[a.lower() for a in re.split(r"[,\s]+", env("ALLOWED_FORWARD_TO")) if a],
-            inbox=env("MAIL_INBOX", "INBOX"),
-            sent=env("MAIL_SENT", "Sent"),
-            audit_path=Path(env("AUDIT_PATH", "logs/mail_agent_audit.jsonl")),
-            ttl=env_int("PENDING_TTL", DEFAULT_TTL),
-            serve_host=env("SERVE_HOST", "127.0.0.1"),
-            serve_port=env_int("SERVE_PORT", 8765),
-            web_token=env("MAIL_TOKEN"),
-            max_token=env("MAX_TOKEN"),
-        )
+    def to_dict(self) -> dict:
+        data = {}
+        for key, value in self.__dict__.items():
+            data[key] = str(value) if isinstance(value, Path) else value
+        return data
+
+    def save(self, path: Path | None = None) -> Path:
+        config_path = Path(path) if path else self.default_path()
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            json.dumps(self.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
+        try:                      # на Windows прячем файл от других пользователей
+            if os.name == "nt":
+                os.chmod(config_path, 0o600)
+        except OSError:
+            pass
+        return config_path
 
 
 # ---------------------------------------------------------------------------
@@ -1046,7 +1102,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
 
-    cfg = Config.from_env()
+    cfg = Config.load()
     if args.port:
         cfg.serve_port = args.port
 

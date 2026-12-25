@@ -1,0 +1,79 @@
+name: build-exe
+
+# Собирает MailAgent.exe (Windows, один файл, без установки Python)
+# и обновляет релиз exe-latest. Готовый файл:
+#   https://github.com/<owner>/<repo>/releases/download/exe-latest/MailAgent.exe
+
+on:
+  push:
+    paths:
+      - 'scripts/desktop_app.py'
+      - 'scripts/gui_app.py'
+      - 'scripts/mail_agent.py'
+      - '.github/workflows/build-exe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Забрать код
+        uses: actions/checkout@v4
+
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Установить PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pyinstaller
+
+      - name: Самопроверка исходников (без окна)
+        run: python scripts\desktop_app.py --check
+
+      - name: Собрать MailAgent.exe
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name MailAgent `
+            --paths scripts `
+            --hidden-import gui_app `
+            --hidden-import mail_agent `
+            --distpath dist --workpath build --specpath build `
+            scripts\desktop_app.py
+
+      - name: Проверить собранный exe (запуск с самопроверкой)
+        run: |
+          $proc = Start-Process -FilePath "dist\MailAgent.exe" `
+            -ArgumentList '--check','--require-gui' -Wait -PassThru
+          Write-Host "Код возврата самопроверки: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) { throw "Самопроверка exe провалена: $($proc.ExitCode)" }
+          Get-Item dist\MailAgent.exe | Select-Object Name, Length
+
+      - name: Загрузить exe как артефакт
+        uses: actions/upload-artifact@v4
+        with:
+          name: MailAgent-exe
+          path: dist/MailAgent.exe
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Обновить релиз exe-latest
+        if: github.ref == 'refs/heads/arena/866e8201-myagent'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view exe-latest *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create exe-latest --prerelease --title "MailAgent.exe (Windows)" `
+              --notes "Настольное приложение почтового агента для Windows 10/11. Один файл, Python не нужен."
+          }
+          gh release upload exe-latest dist/MailAgent.exe --clobber
+          (Get-FileHash dist\MailAgent.exe -Algorithm SHA256).Hash
