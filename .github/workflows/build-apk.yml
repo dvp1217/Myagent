@@ -16,6 +16,8 @@ jobs:
     defaults:
       run:
         working-directory: android
+    env:
+      GRADLE_OPTS: "-Dorg.gradle.daemon=false"
     steps:
       - name: Забрать код
         uses: actions/checkout@v4
@@ -26,24 +28,46 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Gradle 8.9
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.9'
 
-      - name: Лицензии и платформа SDK 34
+      # На ubuntu-образах Android SDK обычно уже есть, но состав меняется.
+      # Поэтому: если sdkmanager нет — ставим cmdline-tools сами, затем
+      # гарантированно доставляем нужную платформу и build-tools.
+      - name: Подготовить Android SDK
+        working-directory: .
         run: |
+          set -e
+          export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          if ! command -v sdkmanager >/dev/null 2>&1; then
+            echo "sdkmanager не найден, ставим cmdline-tools"
+            mkdir -p "$ANDROID_HOME/cmdline-tools"
+            curl -sSL -o /tmp/cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+            mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          fi
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "--- установленные пакеты до:"
+          sdkmanager --list_installed 2>/dev/null | head -20 || true
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          echo "--- ключевые пакеты:"
+          sdkmanager --list_installed 2>/dev/null | grep -E "platforms;android-34|build-tools;34" || true
 
       - name: Собрать debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Показать, что получилось
-        run: ls -lh app/build/outputs/apk/debug/
+      - name: Показать результат
+        run: |
+          ls -lh app/build/outputs/apk/debug/ || true
+          ls -lh app/build/outputs/apk/debug/*.apk
 
       - name: Загрузить APK как артефакт
         uses: actions/upload-artifact@v4
