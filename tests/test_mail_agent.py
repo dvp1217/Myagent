@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -140,31 +142,117 @@ def test_unknown_command() -> None:
         assert "Не понимаю" in reply
 
 
-def test_viewer_http() -> None:
-    """Просмотрщик реально отдаёт HTML со списком и работает поиск."""
+TOKEN = "test-token-123"
+
+
+def _serve(app, token: str = TOKEN):
+    server = ma.ThreadingHTTPServer(("127.0.0.1", 0), ma.make_handler(app, token))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://127.0.0.1:{server.server_address[1]}"
+
+
+def _get(url: str, token: str | None = None):
+    req = urllib.request.Request(url)
+    if token:
+        req.add_header("X-Auth-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, resp.read().decode("utf-8"), dict(resp.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8"), dict(exc.headers)
+
+
+def _post(url: str, payload: dict, token: str | None = None):
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    if token:
+        req.add_header("X-Auth-Token", token)
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode())
+    except urllib.error.HTTPError as exc:
+        return exc.code, json.loads(exc.read().decode())
+
+
+def test_web_requires_token() -> None:
+    """Свой интерфейс вместо мессенджера: без токена наружу ничего не отдаётся."""
     with tempfile.TemporaryDirectory() as tmp:
         app = make_app(Path(tmp))
-        server = ma.ThreadingHTTPServer(("127.0.0.1", 0), ma.make_handler(app))
-        port = server.server_address[1]
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        server, base = _serve(app)
         try:
-            base = f"http://127.0.0.1:{port}"
-            with urllib.request.urlopen(f"{base}/", timeout=10) as resp:
-                page = resp.read().decode("utf-8")
-            assert resp.status == 200
+            status, page, _ = _get(f"{base}/")
+            assert status == 401 and "Токен доступа" in page, (status, page[:200])
+
+            status, _, _ = _get(f"{base}/view")
+            assert status == 401
+
+            status, data = _post(f"{base}/api/command", {"text": "/in"})
+            assert status == 401 and "токен" in data["reply"].lower(), data
+
+            status, data = _post(f"{base}/api/command", {"text": "/in"}, token="wrong")
+            assert status == 401, data
+
+            # правильноый токен в query -> страница + cookie
+            status, page, headers = _get(f"{base}/?t={TOKEN}")
+            assert status == 200 and "Почтовый агент" in page, page[:200]
+            assert "mma_token" in headers.get("Set-Cookie", ""), headers
+
+            # healthz и манифест доступны без токена (PWA)
+            assert _get(f"{base}/healthz")[0] == 200
+            status, manifest, _ = _get(f"{base}/manifest.webmanifest")
+            assert status == 200 and "Почтовый агент" in manifest
+            assert _get(f"{base}/sw.js")[0] == 200
+
+            audit = (Path(tmp) / "audit.jsonl").read_text(encoding="utf-8")
+            assert "web_denied" in audit
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def test_web_command_flow() -> None:
+    """Полный сценарий с телефона: /find -> /send -> /confirm через HTTP."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(Path(tmp))
+        server, base = _serve(app)
+        try:
+            status, data = _post(f"{base}/api/command", {"text": "/find счёт"}, token=TOKEN)
+            assert status == 200 and "INBOX:101" in data["reply"], data
+
+            status, data = _post(f"{base}/api/command", {"text": "/send INBOX:101"}, token=TOKEN)
+            assert status == 200 and "/confirm" in data["reply"], data
+            code = data["reply"].rsplit("/confirm", 1)[1].strip()
+
+            status, data = _post(f"{base}/api/command",
+                                 {"text": f"/confirm {code}"}, token=TOKEN)
+            assert status == 200 and "Переслано" in data["reply"], data
+            assert len(app.mailer.sent) == 1
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+def test_viewer_http() -> None:
+    """Просмотрщик отдаёт HTML со списком и ищет (после авторизации)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        app = make_app(Path(tmp))
+        server, base = _serve(app)
+        try:
+            status, page, _ = _get(f"{base}/view", token=TOKEN)
+            assert status == 200
             assert "Счёт №4821" in page and "INBOX:101" in page, page[:400]
 
-            with urllib.request.urlopen(f"{base}/?folder=Sent", timeout=10) as resp:
-                sent = resp.read().decode("utf-8")
+            status, sent, _ = _get(f"{base}/view?folder=Sent", token=TOKEN)
             assert "Согласование договора" in sent
 
-            with urllib.request.urlopen(f"{base}/?q={urllib.parse.quote('договор')}", timeout=10) as resp:
-                found = resp.read().decode("utf-8")
+            status, found, _ = _get(f"{base}/view?q={urllib.parse.quote('договор')}", token=TOKEN)
             assert "Договор поставки" in found and "Счёт №4821" not in found
 
-            # неизвестная папка не должна ломать сервер
-            with urllib.request.urlopen(f"{base}/?folder=../../etc", timeout=10) as resp:
-                assert resp.status == 200
+            status, _, _ = _get(f"{base}/view?folder=../../etc", token=TOKEN)
+            assert status == 200      # неизвестная папка не ломает сервер
+
+            status, _, _ = _get(f"{base}/nope", token=TOKEN)
+            assert status == 404
         finally:
             server.shutdown()
             server.server_close()

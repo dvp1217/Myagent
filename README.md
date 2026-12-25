@@ -10,9 +10,10 @@
 
 1. **[docs/setup-windows10.md](docs/setup-windows10.md)** — окружение под Windows 10 (Docker vs npm, n8n, Open WebUI, автозапуск).
 2. **[docs/routine-folder-digest.md](docs/routine-folder-digest.md)** — первый рабочий сценарий: папка → разбор моделью → отчёт в Markdown/CSV.
-3. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: просмотр входящих/исходящих и пересылка на личный адрес по команде из Telegram.
-4. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт и любые программы ПК (RDP через Tailscale), файлы, безопасность.
-5. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
+3. **[docs/email-agent.md](docs/email-agent.md)** — рабочая почта: диагностика IMAP, просмотр входящих/исходящих, пересылка на личный адрес.
+4. **[docs/no-telegram-phone-access.md](docs/no-telegram-phone-access.md)** — управление с телефона без Telegram: свой веб-интерфейс (PWA), MAX/VK Teams, ntfy.
+5. **[docs/remote-access.md](docs/remote-access.md)** — с телефона: Техэксперт, файлы ПК, RDP через Tailscale, безопасность.
+6. **[PLAN.md](PLAN.md)** — стратегия: оценка железа, выбор моделей, безопасность, план на 2–3 недели.
 
 ## Быстрый старт (рутина, без Docker)
 
@@ -25,11 +26,17 @@ C:\agent\venv\Scripts\python.exe .\scripts\folder_digest.py `
   --inbox C:\agent\inbox --report C:\agent\reports\digest --dry-run
 ```
 
-Почта с телефона (сначала на демо-данных, без реального ящика):
+Почта с телефона — сначала на демо-данных, без реального ящика:
 
 ```powershell
 $env:MAIL_MODE="demo"; python scripts\mail_agent.py --scan
-python scripts\mail_agent.py --serve          # http://127.0.0.1:8765
+python scripts\mail_agent.py --web --token demo123     # http://127.0.0.1:8765
+```
+
+Открыт ли IMAP у рабочей почты (заодно покажет, кто её хостит):
+
+```powershell
+python scripts\imap_probe.py --email ivanov@company.ru
 ```
 
 Тесты (не требуют ни GPU, ни Ollama, ни почты — поднимают фейковые серверы):
@@ -37,6 +44,7 @@ python scripts\mail_agent.py --serve          # http://127.0.0.1:8765
 ```powershell
 python tests\test_folder_digest.py
 python tests\test_mail_agent.py
+python tests\test_imap_probe.py
 ```
 
 ## Если Docker на вашей сборке Win10 работает

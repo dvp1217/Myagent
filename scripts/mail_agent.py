@@ -5,7 +5,7 @@
   * читает почту по IMAP (входящие и исходящие), ищет по теме/отправителю/тексту;
   * отдаёт список писем в Telegram-бота -> «просмотрщик входящих и исходящих с телефона»;
   * по команде пересылает выбранное письмо на личный адрес через SMTP;
-  * локальный веб-просмотрщик на компьютере (`--serve`).
+  * свой веб-интерфейс (PWA для телефона) + просмотрщик почты (`--web`).
 
 Почему Telegram, а не «свой API»: телефон уже в нём, не нужен ни VPN, ни
 открытый порт, ни домен. Бот работает long-polling'ом — исходящих
@@ -24,7 +24,8 @@
 Быстрый старт:
   set MAIL_MODE=demo
   python scripts/mail_agent.py --scan          # посмотреть демо-письма в консоли
-  python scripts/mail_agent.py --serve         # http://127.0.0.1:8765
+  set MAIL_TOKEN=длинная-случайная-строка
+  python scripts/mail_agent.py --web           # http://127.0.0.1:8765
 
   Дальше поставить реальные IMAP/SMTP-параметры (см. docs/email-agent.md)
   и запустить: python scripts/mail_agent.py --bot
@@ -82,6 +83,7 @@ class Config:
     ttl: int = DEFAULT_TTL
     serve_host: str = "127.0.0.1"
     serve_port: int = 8765
+    web_token: str = ""
 
     @staticmethod
     def from_env() -> "Config":
@@ -112,6 +114,7 @@ class Config:
             ttl=env_int("PENDING_TTL", DEFAULT_TTL),
             serve_host=env("SERVE_HOST", "127.0.0.1"),
             serve_port=env_int("SERVE_PORT", 8765),
+            web_token=env("MAIL_TOKEN"),
         )
 
 
@@ -486,7 +489,7 @@ class App:
 
     # --- обработка текста -------------------------------------------------
     def handle(self, chat_id: int, text: str) -> str:
-        if self.cfg.allowed_chat_ids and chat_id not in self.cfg.allowed_chat_ids:
+        if chat_id and self.cfg.allowed_chat_ids and chat_id not in self.cfg.allowed_chat_ids:
             self.audit("denied", chat_id=chat_id, text=text[:200])
             return "Доступ запрещён."
 
@@ -649,10 +652,80 @@ class App:
 
 
 # ---------------------------------------------------------------------------
-# Локальный веб-просмотрщик (на компьютере)
+# Свой веб-интерфейс вместо мессенджера: PWA для телефона + просмотрщик почты
 # ---------------------------------------------------------------------------
-PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
-<title>Почта — локальный просмотрщик</title>
+CHAT_PAGE = """<!doctype html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f2937">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Почта">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<title>Почтовый агент</title>
+<style>
+ *{box-sizing:border-box}
+ body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;
+      background:#f3f4f6;color:#111827;height:100dvh;display:flex;flex-direction:column}
+ header{background:#1f2937;color:#fff;padding:12px 16px;display:flex;align-items:center;gap:10px}
+ header b{font-size:16px;font-weight:600}
+ header a{color:#c7d2fe;text-decoration:none;font-size:13px;margin-left:auto}
+ #log{flex:1;overflow-y:auto;padding:14px 12px;display:flex;flex-direction:column;gap:10px}
+ .me,.bot{max-width:88%;padding:10px 13px;border-radius:14px;white-space:pre-wrap;word-break:break-word}
+ .me{align-self:flex-end;background:#2563eb;color:#fff;border-bottom-right-radius:4px}
+ .bot{align-self:flex-start;background:#fff;border:1px solid #e5e7eb;border-bottom-left-radius:4px}
+ .bot.err{background:#fef2f2;border-color:#fecaca;color:#991b1b}
+ .chips{display:flex;gap:8px;overflow-x:auto;padding:8px 12px 0;scrollbar-width:none}
+ .chips button{flex:0 0 auto;font-size:13px;padding:6px 12px;border-radius:999px;
+      border:1px solid #cbd5e1;background:#fff;color:#1f2937}
+ form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+      background:#fff;border-top:1px solid #e5e7eb}
+ input[type=text]{flex:1;padding:11px 14px;border:1px solid #cbd5e1;border-radius:22px;font-size:16px}
+ form button{padding:0 18px;border:0;border-radius:22px;background:#2563eb;color:#fff;font-size:16px}
+ .hint{font-size:12px;color:#6b7280;padding:0 14px 10px;background:#fff}
+</style></head><body>
+<header><b>Почтовый агент</b><a href="/view">Список писем</a></header>
+<div id="log"></div>
+<div class="chips">
+ <button data-c="/in">Входящие</button>
+ <button data-c="/out">Исходящие</button>
+ <button data-c="/status">Статус</button>
+ <button data-c="/log">Журнал</button>
+ <button data-c="/help">Команды</button>
+</div>
+<form id="f"><input id="q" type="text" autocomplete="off" autocapitalize="none"
+ placeholder="команда или /find счёт"><button id="s">→</button></form>
+<div class="hint">/send INBOX:101 — переслать на личную почту, затем /confirm КОД</div>
+<script>
+const log=document.getElementById('log'),input=document.getElementById('q');
+let token=localStorage.getItem('mma_token')||'';
+function add(text,who){const d=document.createElement('div');d.className=who;
+  d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d;}
+async function send(text){
+  if(!text.trim())return;
+  if(!token){token=prompt('Токен доступа (MAIL_TOKEN):')||'';if(!token)return;
+    localStorage.setItem('mma_token',token);}
+  add(text,'me');input.value='';
+  const pending=add('…','bot');
+  try{
+    const r=await fetch('/api/command',{method:'POST',
+      headers:{'Content-Type':'application/json','X-Auth-Token':token},
+      body:JSON.stringify({text})});
+    if(r.status===401){localStorage.removeItem('mma_token');token='';
+      pending.className='bot err';pending.textContent='Неверный токен. Обновите страницу.';return;}
+    const data=await r.json();
+    pending.className='bot';pending.textContent=data.reply||'(пусто)';
+  }catch(e){pending.className='bot err';pending.textContent='Нет связи: '+e;}
+}
+document.getElementById('f').addEventListener('submit',e=>{e.preventDefault();send(input.value);});
+document.querySelectorAll('.chips button').forEach(b=>b.addEventListener('click',()=>send(b.dataset.c)));
+add('Готов. /in — входящие, /find текст — поиск, /help — все команды.','bot');
+if('serviceWorker' in navigator){navigator.serviceWorker.register('/sw.js').catch(()=>{});}
+</script></body></html>"""
+
+VIEW_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Почта — просмотрщик</title>
 <style>
  body{{font:15px/1.5 system-ui,Segoe UI,Arial;margin:0;background:#f6f7f9;color:#111}}
  header{{padding:14px 20px;background:#fff;border-bottom:1px solid #e3e5e8;position:sticky;top:0}}
@@ -666,13 +739,52 @@ PAGE = """<!doctype html><html lang="ru"><meta charset="utf-8">
  .meta{{font-size:13px;color:#666}}
  .body{{white-space:pre-wrap;margin-top:10px}}
  .tag{{background:#eef2ff;color:#3730a3;border-radius:4px;padding:1px 6px;font-size:12px}}
-</style>
-<header><h1>Почта — локальный просмотрщик</h1>
-<nav><a href="/">Входящие</a><a href="/?folder={sent}">Исходящие</a></nav>
-<form method="get"><input type="hidden" name="folder" value="{folder}">
+</style></head><body>
+<header><h1>Почта — просмотрщик</h1>
+<nav><a href="/view?folder={folder}">Обновить</a><a href="/view?folder={sent}">Исходящие</a>
+<a href="/">Чат с агентом</a></nav>
+<form method="get" action="/view"><input type="hidden" name="folder" value="{folder}">
 <input type="search" name="q" value="{q}" placeholder="поиск по теме, отправителю, телу">
 <button>Найти</button></form></header>
-<main>{content}</main></html>"""
+<main>{content}</main></body></html>"""
+
+LOGIN_PAGE = """<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Вход</title>
+<style>body{font:16px system-ui;display:flex;align-items:center;justify-content:center;
+height:100dvh;margin:0;background:#f3f4f6}form{background:#fff;padding:24px;border-radius:12px;
+box-shadow:0 2px 12px #0001;display:flex;flex-direction:column;gap:12px;width:min(360px,90vw)}
+input{padding:11px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px}
+button{padding:11px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-size:16px}
+p{margin:0;color:#b91c1c;font-size:14px}</style></head>
+<body><form method="get" action="/">
+<p>{error}</p><b>Токен доступа</b>
+<input type="password" name="t" autofocus placeholder="MAIL_TOKEN">
+<button>Войти</button></form></body></html>"""
+
+MANIFEST = {
+    "name": "Почтовый агент",
+    "short_name": "Почта",
+    "start_url": "/",
+    "display": "standalone",
+    "background_color": "#f3f4f6",
+    "theme_color": "#1f2937",
+    "lang": "ru",
+    "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
+}
+
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 192 192">
+<rect width="192" height="192" rx="34" fill="#1f2937"/>
+<path d="M36 64h120v72H36z" fill="none" stroke="#e5e7eb" stroke-width="9" stroke-linejoin="round"/>
+<path d="M36 68l60 44 60-44" fill="none" stroke="#93c5fd" stroke-width="9" stroke-linejoin="round"/>
+</svg>"""
+
+SW_JS = """const CACHE='mma-v1';
+self.addEventListener('install',e=>{self.skipWaiting()});
+self.addEventListener('activate',e=>{e.waitUntil(self.clients.claim())});
+self.addEventListener('fetch',e=>{
+  if(e.request.method!=='GET')return;
+  e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)));
+});"""
 
 
 def render_list(messages: list[Message], folder: str, query: str, sent: str) -> str:
@@ -688,35 +800,123 @@ def render_list(messages: list[Message], folder: str, query: str, sent: str) -> 
                 f'<span class="tag">{html.escape(msg.key)}</span></div>'
                 f'<div class="body">{body}</div></div>')
         content = "".join(blocks)
-    return PAGE.format(sent=sent, folder=html.escape(folder), q=html.escape(query), content=content)
+    return (VIEW_PAGE.replace("{sent}", html.escape(sent))
+            .replace("{folder}", html.escape(folder))
+            .replace("{q}", html.escape(query))
+            .replace("{content}", content))
 
 
-def make_handler(app: App):
+def _token_from(handler, params: dict) -> str:
+    token = (params.get("t") or [""])[0].strip()
+    if token:
+        return token
+    token = handler.headers.get("X-Auth-Token", "").strip()
+    if token:
+        return token
+    cookie = handler.headers.get("Cookie", "")
+    match = re.search(r"(?:^|;\s*)mma_token=([^;]+)", cookie)
+    return urllib.parse.unquote(match.group(1)) if match else ""
+
+
+def make_handler(app: App, token: str = ""):
+    """Один HTTP-сервер: PWA-чат, просмотрщик и API команд.
+
+    Пустой token означает «без авторизации» — так можно только на localhost
+    для отладки; --web требует MAIL_TOKEN.
+    """
     class Handler(BaseHTTPRequestHandler):
+        server_version = "mail-agent"
+
+        def _send(self, status: int, body: str, ctype: str = "text/html; charset=utf-8",
+                  extra: dict | None = None) -> None:
+            payload = body.encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for key, value in (extra or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def _authorized(self, params: dict) -> bool:
+            if not token:
+                return True
+            return secrets.compare_digest(_token_from(self, params), token)
+
         def do_GET(self):  # noqa: N802
             parsed = urllib.parse.urlparse(self.path)
             params = urllib.parse.parse_qs(parsed.query)
-            folder = (params.get("folder") or [app.cfg.inbox])[0]
-            query = (params.get("q") or [""])[0].strip()
+            path = parsed.path.rstrip("/") or "/"
 
-            allowed_folders = {app.cfg.inbox, app.cfg.sent}
-            if folder not in allowed_folders:
-                folder = app.cfg.inbox
+            if path == "/healthz":
+                self._send(200, "ok", "text/plain; charset=utf-8")
+                return
+            if path == "/manifest.webmanifest":
+                self._send(200, json.dumps(MANIFEST, ensure_ascii=False), "application/manifest+json")
+                return
+            if path == "/sw.js":
+                self._send(200, SW_JS, "application/javascript; charset=utf-8")
+                return
+            if path == "/icon.svg":
+                self._send(200, ICON_SVG, "image/svg+xml")
+                return
 
+            if not self._authorized(params):
+                app.audit("web_denied", path=path, ip=self.client_address[0])
+                error = "Неверный токен" if (params.get("t") or [""])[0] else ""
+                self._send(401, LOGIN_PAGE.replace("{error}", error),
+                           extra={"WWW-Authenticate": "Cookie"})
+                return
+
+            extra = {}
+            if (params.get("t") or [""])[0]:
+                extra["Set-Cookie"] = (
+                    f"mma_token={urllib.parse.quote(token)}; Path=/; HttpOnly; SameSite=Lax")
+
+            if path == "/view":
+                folder = (params.get("folder") or [app.cfg.inbox])[0]
+                query = (params.get("q") or [""])[0].strip()
+                if folder not in {app.cfg.inbox, app.cfg.sent}:
+                    folder = app.cfg.inbox
+                try:
+                    messages = (app.store.search(query, folder, 50) if query
+                                else app.store.recent(folder, 50))
+                    self._send(200, render_list(messages, folder, query, app.cfg.sent), extra=extra)
+                except Exception as exc:  # noqa: BLE001
+                    self._send(500, f"<p>Ошибка чтения почты: {html.escape(str(exc))}</p>",
+                               extra=extra)
+                return
+
+            if path == "/":
+                self._send(200, CHAT_PAGE, extra=extra)
+                return
+
+            self._send(404, "<p>Не найдено.</p>")
+
+        def do_POST(self):  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            params = urllib.parse.parse_qs(parsed.query)
+            if parsed.path.rstrip("/") != "/api/command":
+                self._send(404, "<p>Не найдено.</p>")
+                return
+            if not self._authorized(params):
+                app.audit("web_denied", path="/api/command", ip=self.client_address[0])
+                self._send(401, json.dumps({"reply": "Неверный токен"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
             try:
-                messages = app.store.search(query, folder, 50) if query else app.store.recent(folder, 50)
-                body = render_list(messages, folder, query, app.cfg.sent)
-                status = 200
-            except Exception as exc:  # noqa: BLE001
-                body = f"<p>Ошибка чтения почты: {html.escape(str(exc))}</p>"
-                status = 500
-
-            payload = body.encode("utf-8")
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(payload)))
-            self.end_headers()
-            self.wfile.write(payload)
+                length = int(self.headers.get("Content-Length", 0))
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                text = str(payload.get("text", ""))
+            except (ValueError, json.JSONDecodeError):
+                self._send(400, json.dumps({"reply": "Некорректный запрос"}, ensure_ascii=False),
+                           "application/json; charset=utf-8")
+                return
+            reply = app.handle(0, text)   # 0 = «свой интерфейс», проверка чатов не нужна
+            app.audit("web_command", text=text[:200], ip=self.client_address[0])
+            self._send(200, json.dumps({"reply": reply}, ensure_ascii=False),
+                       "application/json; charset=utf-8")
 
         def log_message(self, *args):
             pass
@@ -724,12 +924,17 @@ def make_handler(app: App):
     return Handler
 
 
-def run_server(app: App) -> None:
-    server = ThreadingHTTPServer((app.cfg.serve_host, app.cfg.serve_port), make_handler(app))
-    print(f"Просмотрщик: http://{app.cfg.serve_host}:{app.cfg.serve_port}  (Ctrl+C — стоп)",
+def run_server(app: App, token: str = "") -> None:
+    server = ThreadingHTTPServer((app.cfg.serve_host, app.cfg.serve_port),
+                                 make_handler(app, token))
+    base = f"http://{app.cfg.serve_host}:{app.cfg.serve_port}"
+    print(f"Веб-интерфейс: {base}   (Ctrl+C — стоп)", flush=True)
+    print("С телефона: либо адрес ПК в Tailscale, либо `tailscale serve` для HTTPS.",
           flush=True)
+    if not token:
+        print("ВНИМАНИЕ: MAIL_TOKEN не задан — сервер без пароля.", file=sys.stderr)
     if app.cfg.serve_host not in {"127.0.0.1", "localhost"}:
-        print("ВНИМАНИЕ: сервер слушает не localhost. Не делайте так без VPN.", file=sys.stderr)
+        print("ВНИМАНИЕ: сервер слушает не localhost. Только внутри VPN.", file=sys.stderr)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -752,14 +957,17 @@ def build_app(cfg: Config, *, telegram=None, store=None, mailer=None) -> App:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Почтовый агент: IMAP + Telegram + локальный просмотрщик")
+    parser = argparse.ArgumentParser(
+        description="Почтовый агент: IMAP + свой веб-интерфейс (PWA) + опционально Telegram")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--scan", action="store_true", help="напечатать последние письма в консоль")
-    group.add_argument("--serve", action="store_true", help="локальный веб-просмотрщик")
+    group.add_argument("--web", "--serve", dest="web", action="store_true",
+                       help="веб-интерфейс: чат-агент для телефона + просмотрщик почты")
     group.add_argument("--bot", action="store_true", help="запустить Telegram-бота")
     group.add_argument("--demo-command", metavar="TEXT", help="выполнить команду локально (отладка)")
     parser.add_argument("--folder", default=None, help="папка для --scan")
-    parser.add_argument("--port", type=int, default=None, help="порт просмотрщика")
+    parser.add_argument("--port", type=int, default=None, help="порт веб-интерфейса")
+    parser.add_argument("--token", default=None, help="токен доступа (иначе из MAIL_TOKEN)")
     args = parser.parse_args(argv)
 
     if hasattr(sys.stdout, "reconfigure"):
@@ -796,8 +1004,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     app = build_app(cfg)
-    if args.serve:
-        run_server(app)
+    if args.web:
+        token = args.token or cfg.web_token
+        if not token:
+            print("Задайте MAIL_TOKEN (или --token): без него интерфейс открыт всем.",
+                  file=sys.stderr)
+            return 2
+        run_server(app, token)
         return 0
 
     if not cfg.telegram_token:

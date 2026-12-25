@@ -156,10 +156,13 @@ setx OLLAMA_CONTEXT_LENGTH 16384
 | `PLAN.md` | этот план: железо, модели, стратегия, безопасность |
 | `docs/setup-windows10.md` | Win10-специфика: Docker vs npm, n8n, Open WebUI, автозапуск, права |
 | `docs/routine-folder-digest.md` | первый сценарий: папка → разбор → отчёт, расписание, гибрид |
-| `docs/email-agent.md` | рабочая почта: просмотр и пересылка по команде из Telegram, настройка IMAP/SMTP |
+| `docs/email-agent.md` | рабочая почта: диагностика IMAP, просмотр и пересылка с телефона |
+| `docs/no-telegram-phone-access.md` | канал управления без Telegram: свой веб-интерфейс (PWA), MAX/VK Teams, ntfy |
 | `docs/remote-access.md` | телефон: RDP через Tailscale, Техэксперт, файлы, питание и безопасность |
-| `scripts/mail_agent.py` | почтовый агент: IMAP readonly + Telegram-бот + локальный веб-просмотрщик |
-| `tests/test_mail_agent.py` | 11 тестов: авторизация, двухшаговая пересылка, вложения, просмотрщик |
+| `scripts/mail_agent.py` | почтовый агент: IMAP readonly + свой веб-интерфейс (PWA) + просмотрщик |
+| `scripts/imap_probe.py` | диагностика: MX-запись, доступность IMAP-портов, вход и папки |
+| `tests/test_mail_agent.py` | 13 тестов: авторизация, двухшаговая пересылка, вложения, веб-API |
+| `tests/test_imap_probe.py` | 7 тестов диагностики на фейковом IMAP-сервере |
 | `scripts/folder_digest.py` | рабочий скрипт рутины: извлечение текста, JSON-схема, эскалация в облако, отчёты MD+CSV |
 | `tests/test_folder_digest.py` | смоук-тест на фейковом Ollama и фейковом облаке (`python tests/test_folder_digest.py`) |
 | `starter/docker-compose.yml` | Open WebUI + n8n + Qdrant (путь A, если Docker работает) |
