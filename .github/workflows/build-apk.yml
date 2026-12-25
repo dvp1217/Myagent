@@ -10,6 +10,9 @@ on:
       - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -76,3 +79,18 @@ jobs:
           path: android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 90
+
+      # Артефакты Actions скачиваются только с авторизацией, а релиз —
+      # обычной ссылкой с телефона. Поэтому APK дополнительно обновляется
+      # в предрелизе apk-latest.
+      - name: Обновить релиз apk-latest
+        if: github.ref == 'refs/heads/arena/866e8201-myagent'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="app-debug-$(date +%Y%m%d-%H%M).apk"
+          gh release view apk-latest > /dev/null 2>&1 ||             gh release create apk-latest --prerelease               --title "APK (debug)"               --notes "Свежая сборка приложения для Android. Файл app-debug.apk, ставится на телефон, требует Android 7.0+."
+          gh release upload apk-latest "android/app/build/outputs/apk/debug/app-debug.apk#$name" --clobber
+          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
+          sha256sum android/app/build/outputs/apk/debug/app-debug.apk
