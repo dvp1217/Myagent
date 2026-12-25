@@ -106,6 +106,46 @@ powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1
 powershell -ExecutionPolicy Bypass -File .\find-mail-domain.ps1 -Email ivanov@company.ru
 ```
 
+### Самый простой способ: без файлов и без Python
+
+Откройте PowerShell (Пуск → набрать `PowerShell` → Enter) и вставьте блок целиком
+(правый клик в окне = вставка), затем Enter:
+
+```powershell
+$ErrorActionPreference='SilentlyContinue'
+$upn=(whoami /upn 2>$null | Out-String).Trim(); $ad=$env:USERDNSDOMAIN
+"UPN: $upn"; "AD-домен: $ad"
+$email=Read-Host "Ваш рабочий адрес почты"
+$dom=($email -split '@')[-1]; "Проверяем домен: $dom"
+foreach($d in @($dom,$ad) | ?{$_} | Select-Object -Unique){
+  "=== $d ==="
+  $mx=@(Resolve-DnsName $d -Type MX -EA SilentlyContinue | ? NameExchange | %{$_.NameExchange.TrimEnd('.')})
+  "MX: " + ($mx -join ', ')
+  foreach($h in (@($mx)+@("mail.$d","imap.$d","smtp.$d")) | ?{$_} | Select-Object -Unique){
+    $open=@()
+    foreach($p in 993,143,587,465,443){
+      $c=New-Object Net.Sockets.TcpClient; $ok=$false
+      try{$ok=$c.ConnectAsync($h,$p).Wait(1500) -and $c.Connected}catch{$ok=$false}
+      $c.Close(); if($ok){$open+=$p}
+    }
+    if($open){"  {0,-30} открыто: {1}" -f $h,($open -join ',')}
+  }
+}
+```
+
+То же самое одним файлом (проще копировать из чата нельзя — но зато есть история и подсказки):
+
+**https://github.com/dvp1217/Myagent/releases/download/tools-latest/quick-check-mail.ps1**
+
+```powershell
+# скачать и запустить
+iwr https://github.com/dvp1217/Myagent/releases/download/tools-latest/quick-check-mail.ps1 -OutFile "$env:TEMP\check.ps1"
+powershell -ExecutionPolicy Bypass -File "$env:TEMP\check.ps1"
+```
+
+Полная версия (SRV-записи autodiscover, сервер из вашей сети, вердикт):
+**https://github.com/dvp1217/Myagent/releases/download/tools-latest/find-mail-domain.ps1**
+
 ## Как понять, кто хостит вашу почту
 
 Три независимых способа, любой даёт ответ:
